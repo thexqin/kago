@@ -31,12 +31,24 @@ Nothing is installed outside the folder. Python runs from a local `.venv`, and n
 | See who owns each point | Press T |
 | Everything else | The ⋯ menu (seven lines) |
 
-| | |
-|---|---|
-| ![Hovering a move shows how the game may go, as numbered stones](docs/images/line.jpg) | ![Territory squares, dead stones marked, and the best move inside a box](docs/images/territory-box.jpg) |
-| **Hover over a blue move** to see how the game may go. | **Territory** (T): dead stones get a square of the other colour. **Box**: the best move inside the box, and how many points it costs compared with the best move anywhere (`▢ H7 −3.0`). |
-| ![The 3-3 invasion: the best move in the box, and the line leaving the box where the joseki ends](docs/images/box-joseki.jpg) | ![The same opening with "Moves from: 6k": the three moves 6k players most often choose](docs/images/moves-6k.jpg) |
-| **Box, first move only:** KataGo plays the joseki inside the box, then leaves it at move 5. That's where the joseki ends. | **Moves from: 6k:** the blue moves are the ones 6k players choose most often, and KataGo scores each of them. |
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/images/line.jpg" width="100%" alt="Hovering a move shows how the game may go, as numbered stones"></td>
+    <td width="50%" valign="top"><img src="docs/images/territory-box.jpg" width="100%" alt="Territory squares, dead stones marked, and the best move inside a box"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Hover over a blue move</b> to see how the game may go.</td>
+    <td valign="top"><b>Territory</b> (T): dead stones get a square of the other colour. <b>Box</b>: the best move inside the box, and how many points it costs compared with the best move anywhere (<code>▢ H7 −3.0</code>).</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/box-joseki.jpg" width="100%" alt="The 3-3 invasion: the best move in the box, and the line leaving the box where the joseki ends"></td>
+    <td valign="top"><img src="docs/images/moves-6k.jpg" width="100%" alt="The same opening with &quot;Moves from: 6k&quot;: the three moves 6k players most often choose"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Box, first move only:</b> KataGo plays the joseki inside the box, then leaves it at move 5. That's where the joseki ends.</td>
+    <td valign="top"><b>Moves from: 6k:</b> the blue moves are the ones 6k players choose most often, and KataGo scores each of them.</td>
+  </tr>
+</table>
 
 ## The design rules
 
