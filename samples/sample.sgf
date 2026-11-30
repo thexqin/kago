@@ -1,0 +1,4 @@
+(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese]PB[Black]PW[White]C[Short sample game with one variation, for testing kago.]
+;B[pd];W[dp];B[pq];W[dd];B[fq];W[cn];B[jp]
+(;W[qf]C[Main line: White approaches the top-right.];B[nc];W[rd];B[qc];W[qi])
+(;W[nq]C[Variation: White approaches the bottom-right instead.];B[pn];W[lq]))

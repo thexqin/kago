@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kago</title>
+<style>
+  :root {
+    --bg:#f5f3ee; --fg:#222; --muted:#8a867c; --line:#dcd8cf;
+    --board:#dcb35c; --grid:#3a3020; --graphB:#222; --graphBg:#ebe7de;
+    --ok:#2f9e57; --meh:#e0a400; --bad:#d64541; --hint:#1e6fd9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#18181a; --fg:#ddd; --muted:#85837d; --line:#2e2e31;
+      --board:#b08a45; --grid:#2a2214; --graphB:#e6e2d8; --graphBg:#232326;
+    }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:13px/1.4 system-ui, sans-serif; }
+  #wrap { width:min(100vw - 32px, 100vh - 140px); min-width:280px; margin:12px auto 0; }
+  canvas { display:block; width:100%; }
+  #game { height:20px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:default; }
+  #board { border-radius:3px; cursor:pointer; }
+  #graph { height:56px; margin-top:8px; border-radius:3px; cursor:ew-resize; }
+  #foot { display:flex; align-items:center; gap:10px; height:28px; }
+  #info { flex:1; font-variant-numeric:tabular-nums; }
+  #info .m { color:var(--muted); }
+  #comment { color:var(--muted); white-space:pre-wrap; max-height:4.2em; overflow:auto; }
+  #dot { width:12px; height:12px; border-radius:50%; border:2px solid var(--muted); cursor:pointer; padding:0; background:none; }
+  #dot.on { background:var(--ok); border-color:var(--ok); }
+  #dot.busy { animation:pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.35; } }
+  details { position:relative; }
+  summary { list-style:none; cursor:pointer; color:var(--muted); font-size:18px; line-height:1; padding:0 2px; user-select:none; }
+  summary::-webkit-details-marker { display:none; }
+  #menu { position:absolute; right:0; bottom:26px; background:var(--bg); border:1px solid var(--line); border-radius:6px;
+          padding:6px; min-width:270px; box-shadow:0 4px 16px rgba(0,0,0,.15); z-index:1; }
+  #menu button { display:block; width:100%; text-align:left; background:none; border:0; color:inherit; font:inherit; padding:5px 8px; border-radius:4px; cursor:pointer; }
+  #menu button:hover { background:var(--line); }
+  #menu label { display:flex; justify-content:space-between; align-items:center; padding:5px 8px; }
+  #menu input, #menu select { width:150px; font:inherit; background:var(--bg); color:inherit; border:1px solid var(--line); border-radius:4px; padding:2px 4px; }
+  #menu input[type=number] { width:80px; }
+  #menu input[type=checkbox] { width:auto; }
+  #menu .row { display:flex; align-items:center; gap:2px; }
+  #menu .row button { display:inline-block; width:auto; }
+  #menu .row .m { color:var(--muted); padding:0 2px 0 8px; }
+  #menu select:disabled { opacity:.5; }
+  #menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
+  #menu .keys { color:var(--muted); padding:5px 8px; font-size:12px; }
+  .c { display:inline-block; width:8px; height:8px; border-radius:50%; margin:0 4px 1px 0; vertical-align:middle; }
+  #info span[title] { cursor:help; }
+  body.drag #board { outline:3px dashed var(--muted); outline-offset:4px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="game"></div>
+  <canvas id="board"></canvas>
+  <canvas id="graph"></canvas>
+  <div id="foot">
+    <div id="info"></div>
+    <button id="dot"></button>
+    <details>
+      <summary title="Menu: new board, open SGF, pass, settings, help">⋯</summary>
+      <div id="menu">
+        <div class="row"><span class="m">New</span><button data-new="19" title="New empty 19×19 board">19</button><button data-new="13" title="New empty 13×13 board">13</button><button data-new="9" title="New empty 9×9 board">9</button></div>
+        <div class="row"><button id="open" title="Open an SGF game to review it (or drop the file on the board)">Open SGF…</button><button id="pass" title="Pass (P)">Pass</button></div>
+        <hr>
+        <label title="Whose moves the 3 blue circles show. KataGo = its own best moves. The others come from KataGo's human-style network: the 3 moves players of that kind most often choose here. The number in a circle is always KataGo's score after that move, and the score, win %, ring and graph always stay KataGo's.">Moves from
+          <select id="from">
+            <option value="">KataGo</option>
+            <option value="preaz_9d">Pro before AlphaGo</option>
+            <option value="rank_1d">1d</option>
+            <option value="rank_6k">6k</option>
+            <option value="rank_10k">10k</option>
+          </select></label>
+        <label title="Drag across the board to draw a box; the circles with a dark rim are the best moves inside it. First move: only your next move must be in the box, then the game goes on freely, so the line on hover shows where the local sequence ends (good for joseki), and the status line shows how many points playing here costs. Whole line: both sides must stay in the box for 20 moves (good for life and death, or reading out a fight); no points are shown, because they only hold if nobody may play elsewhere.">Box
+          <select id="boxmode">
+            <option value="first">First move</option>
+            <option value="line">Whole line</option>
+          </select></label>
+        <label title="Mark every point with who KataGo thinks will own it at the end. Big square = sure, small = unsure. A square on a stone = KataGo thinks that stone is dead.">Territory (T) <input id="terr" type="checkbox"></label>
+        <label title="How long KataGo thinks about each position. Higher = stronger, slower.">Visit limit <input id="limit" type="number" value="10000" min="100" step="1000"></label>
+        <hr>
+        <div class="keys">
+          ← → wheel: step · drag: box · Esc: clear box<br>
+          T: territory · Space: KataGo on/off · P: pass
+        </div>
+      </div>
+    </details>
+  </div>
+  <div id="comment"></div>
+  <input id="file" type="file" accept=".sgf" hidden>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+
+// ---------- SGF ----------
+function parseSGF(text) {
+  let i = 0;
+  const ws = () => { while (i < text.length && /\s/.test(text[i])) i++; };
+  function tree(parent) {
+    i++; let cur = parent;
+    while (i < text.length) {
+      ws();
+      if (text[i] === ';') {
+        i++; cur = newNode(cur);
+        while (true) {
+          ws();
+          const m = /^[A-Za-z]+/.exec(text.slice(i, i + 20)); if (!m) break;
+          const key = m[0].replace(/[a-z]/g, ''); i += m[0].length;
+          const vals = [];
+          while (true) {
+            ws(); if (text[i] !== '[') break;
+            i++; let v = '';
+            while (i < text.length && text[i] !== ']') { if (text[i] === '\\') i++; v += text[i++]; }
+            i++; vals.push(v);
+          }
+          cur.props[key] = (cur.props[key] || []).concat(vals);
+        }
+      } else if (text[i] === '(') tree(cur);
+      else { i++; break; }
+    }
+  }
+  ws(); if (text[i] !== '(') throw new Error('not an SGF file');
+  const holder = { children: [] }; tree(holder);
+  const root = holder.children[0]; if (!root) throw new Error('empty SGF');
+  root.parent = null; return root;
+}
+function newNode(parent, props = {}) { const n = { props, children: [], parent }; if (parent) parent.children.push(n); return n; }
+
+// ---------- rules ----------
+const COLS = 'ABCDEFGHJKLMNOPQRST';
+let size = 19, root, node;
+const sgfToXY = s => (!s || (s === 'tt' && size <= 19)) ? null : [s.charCodeAt(0) - 97, s.charCodeAt(1) - 97];
+const xyToSgf = p => p ? String.fromCharCode(97 + p[0], 97 + p[1]) : '';
+const xyToGtp = p => p ? COLS[p[0]] + (size - p[1]) : 'pass';
+const gtpToXY = g => (!g || /pass/i.test(g)) ? null : [COLS.indexOf(g[0].toUpperCase()), size - parseInt(g.slice(1))];
+function moveOf(n) {
+  if (n.props.B) return { c: 'B', p: sgfToXY(n.props.B[0]) };
+  if (n.props.W) return { c: 'W', p: sgfToXY(n.props.W[0]) };
+  return null;
+}
+const other = c => c === 'B' ? 'W' : 'B';
+const nbrs = ([x, y]) => [[x+1,y],[x-1,y],[x,y+1],[x,y-1]].filter(([a, b]) => a >= 0 && b >= 0 && a < size && b < size);
+function libsOf(b, p) {
+  const c = b[p[1]][p[0]], seen = new Set([p + '']), st = [p], stones = []; let libs = 0; const ls = new Set();
+  while (st.length) {
+    const q = st.pop(); stones.push(q);
+    for (const n of nbrs(q)) {
+      const v = b[n[1]][n[0]];
+      if (!v) { if (!ls.has(n + '')) { ls.add(n + ''); libs++; } }
+      else if (v === c && !seen.has(n + '')) { seen.add(n + ''); st.push(n); }
+    }
+  }
+  return { stones, libs };
+}
+function play(board, c, p) {
+  if (!p) return board;
+  if (board[p[1]][p[0]]) return null;
+  const b = board.map(r => r.slice()); b[p[1]][p[0]] = c;
+  for (const n of nbrs(p)) if (b[n[1]][n[0]] === other(c)) {
+    const g = libsOf(b, n); if (!g.libs) g.stones.forEach(([x, y]) => b[y][x] = null);
+  }
+  return libsOf(b, p).libs ? b : null;
+}
+function boardAt(n) {
+  if (n.board) return n.board;
+  let b = n.parent ? boardAt(n.parent).map(r => r.slice()) : Array.from({ length: size }, () => Array(size).fill(null));
+  for (const [k, c] of [['AB','B'],['AW','W'],['AE',null]]) for (const s of n.props[k] || []) { const p = sgfToXY(s); if (p) b[p[1]][p[0]] = c; }
+  const m = moveOf(n); if (m && m.p) b = play(b, m.c, m.p) || b;
+  return (n.board = b);
+}
+const pathTo = n => { const p = []; for (let x = n; x; x = x.parent) p.unshift(x); return p; };
+const turnOf = n => pathTo(n).filter(moveOf).length;
+function toMove(n) {
+  const m = moveOf(n); if (m) return other(m.c);
+  if (n.props.PL) return n.props.PL[0].toUpperCase();
+  if (n.props.AB && !n.props.AW && !n.parent) return 'W';
+  return n.parent ? toMove(n.parent) : 'B';
+}
+// the line shown in the graph: path to the current node, continued along first children
+function lineOf(n) { const l = pathTo(n); let x = n; while (x.children[0]) l.push(x = x.children[0]); return l; }
+
+// ---------- KataGo ----------
+// The page builds KataGo's own analysis-engine JSON. server.py only writes it to KataGo and keeps the replies.
+const PROFILE_NAMES = { '': 'KataGo', preaz_9d: 'pro before AlphaGo', rank_1d: '1d', rank_6k: '6k', rank_10k: '10k' };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('kago.' + k); return v == null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('kago.' + k, v); } catch (e) {} },
+};
+let profile = store.get('from', ''), boxMode = store.get('box', 'first'), showTerr = store.get('terr', '0') === '1';
+if (!(profile in PROFILE_NAMES)) profile = '';
+if (boxMode !== 'line') boxMode = 'first';
+let hasHuman = false;                       // from query_models: is a network with usesHumanSLProfile loaded?
+const prof = () => hasHuman ? profile : ''; // the profile actually in use
+let pondering = true, ready = false, hoverPV = null, debounce = null, seq = 0;
+let box = null, drag = null;                // box = {x0, y0, x1, y1}, inclusive
+// one search per purpose; a new one terminates the old one
+const S = { ponder: null, box: null, review: null };
+const newId = kind => `${kind}-${++seq}`;
+const send = req => fetch('/katago', { method: 'POST', body: JSON.stringify(req) }).then(r => r.json())
+  .catch(() => ({ error: 'server not running — start it with start.bat' }));
+const fetchResult = id => fetch('/result?id=' + encodeURIComponent(id)).then(r => r.json()).catch(() => ({}));
+function stop(kind) {
+  const s = S[kind]; S[kind] = null;
+  if (s) send({ id: 'stop-' + s.id, action: 'terminate', terminateId: s.id });
+}
+async function start(kind, req, extra) {
+  stop(kind);
+  const s = S[kind] = { id: req.id, ...extra };
+  const r = await send(req);
+  if (r.error && S[kind] === s) { S[kind] = null; info(r.error); }
+}
+
+// the position as KataGo fields (no id or analyzeTurns yet)
+function position(n) {
+  const path = pathTo(n);
+  const rules = /jap|kor/i.test((root.props.RU || [''])[0]) ? 'japanese' : 'chinese';
+  const komi = Math.round((parseFloat((root.props.KM || ['7.5'])[0]) || 0) * 2) / 2;
+  const q = { rules, komi, boardXSize: size, boardYSize: size };
+  if (path.slice(1).some(x => x.props.AB || x.props.AW || x.props.AE)) { // rare: setup stones mid-game
+    const stones = []; boardAt(n).forEach((r, y) => r.forEach((c, x) => c && stones.push([c, xyToGtp([x, y])])));
+    return { q: { ...q, initialStones: stones, moves: [], initialPlayer: toMove(n) }, flat: true };
+  }
+  const initialStones = [];
+  for (const [k, c] of [['AB','B'],['AW','W']]) for (const s of root.props[k] || []) initialStones.push([c, xyToGtp(sgfToXY(s))]);
+  const moves = path.map(moveOf).filter(Boolean).map(m => [m.c, xyToGtp(m.p)]);
+  return { q: { ...q, initialStones, moves, initialPlayer: moves.length ? moves[0][0] : toMove(root) }, flat: false };
+}
+// with a human profile: the human net's policy for that profile, and 80% of the root visits spent scoring those moves
+// ("weightless": they don't change KataGo's own evaluation of the position)
+const humanFields = () => prof() ? { includePolicy: true, overrideSettings: { humanSLProfile: prof(), humanSLRootExploreProbWeightless: 0.8 } } : {};
+const visitLimit = () => +$('limit').value || 10000;
+
+function ponder() {
+  clearTimeout(debounce);
+  if (!pondering || !ready) return;
+  debounce = setTimeout(() => { ponderNow(); boxNow(); }, 150);
+}
+function ponderNow() {
+  const n = node, { q } = position(n);
+  start('ponder', {
+    id: newId('ponder'), ...q, analyzeTurns: [q.moves.length], maxVisits: visitLimit(),
+    reportDuringSearchEvery: 0.4, priority: 10, includeOwnership: true, ...humanFields(),
+  }, { node: n, prof: prof() });
+}
+const inBox = (x, y) => box && x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
+const boxKey = () => box ? [box.x0, box.y0, box.x1, box.y1, boxMode, prof()].join(',') : '';
+function boxNow() {
+  if (!box) return stop('box');
+  const n = node, { q } = position(n), bd = boardAt(n), pts = [], mover = toMove(n);
+  for (let y = box.y0; y <= box.y1; y++) for (let x = box.x0; x <= box.x1; x++) if (!bd[y][x]) pts.push(xyToGtp([x, y]));
+  pts.push('pass');
+  // First move: only the side to move is restricted, for one move. Whole line: both sides stay in the box for 20 moves.
+  const allowMoves = boxMode === 'first' ? [{ player: mover, moves: pts, untilDepth: 1 }]
+    : [mover, other(mover)].map(player => ({ player, moves: pts, untilDepth: 20 }));
+  start('box', {
+    id: newId('box'), ...q, analyzeTurns: [q.moves.length], maxVisits: visitLimit(),
+    reportDuringSearchEvery: 0.4, priority: 10, allowMoves, ...humanFields(),
+  }, { node: n, key: boxKey() });
+}
+function review() {
+  if (!pondering || !ready) return;
+  const line = lineOf(root), end = line[line.length - 1], { q, flat } = position(end);
+  if (flat || line.every(n => n.an && !n.an.isDuringSearch)) return;
+  start('review', { id: newId('review'), ...q, analyzeTurns: q.moves.map((_, i) => i).concat(q.moves.length), maxVisits: 64, priority: 0 },
+    { line });
+}
+// keep the deepest analysis
+const deeper = (old, r) => !old || old.id === r.id || r.rootInfo.visits >= old.rootInfo.visits ? r : old;
+function keep(n, r, p) {
+  n.ev = deeper(n.ev, r);                                // KataGo's evaluation (rootInfo, ownership), from any of its searches
+  if (!p) n.an = deeper(n.an, r);                        // KataGo's own best moves
+  else {                                                 // a profile's moves, scored by KataGo
+    n.hum = n.hum || {};
+    const old = n.hum[p]; if (!r.humanPolicy && old) r.humanPolicy = old.humanPolicy;
+    n.hum[p] = deeper(old, r);
+  }
+}
+async function tick() {
+  if (!ready) return;
+  let changed = false;
+  for (const kind of ['review', 'ponder', 'box']) {
+    const s = S[kind]; if (!s) continue;
+    const res = await fetchResult(s.id); if (S[kind] !== s) continue;
+    if (res.error) { S[kind] = null; info(res.error.error); continue; }
+    const rs = Object.values(res).filter(r => r.rootInfo);
+    if (kind === 'review') {
+      for (const n of s.line) { const r = res[turnOf(n)]; if (r && r.rootInfo) { keep(n, r, ''); changed = true; } }
+      if (rs.filter(r => !r.isDuringSearch).length >= turnOf(s.line[s.line.length - 1]) + 1) S.review = null;
+      continue;
+    }
+    const r = rs[0]; if (!r) continue;
+    if (kind === 'ponder') keep(s.node, r, s.prof);
+    else if (!s.node.box || s.node.box.key !== s.key || deeper(s.node.box.an, r) === r) s.node.box = { key: s.key, an: r };
+    changed = true;
+    if (!r.isDuringSearch) S[kind] = null;
+  }
+  if (changed) render(); else dot();
+}
+setInterval(tick, 300);
+async function setPondering(on) {
+  pondering = on;
+  if (on) { ponder(); review(); }
+  else { clearTimeout(debounce); S.ponder = S.box = S.review = null; send({ id: newId('stopall'), action: 'terminate_all' }); }
+  dot();
+}
+function dot() {
+  const busy = pondering && (S.ponder || S.review || S.box);
+  $('dot').className = (pondering ? 'on' : '') + (busy ? ' busy' : '');
+  $('dot').title = !pondering ? 'KataGo is off (GPU idle). Click or press Space to turn it on.'
+    : busy ? 'KataGo is thinking. Click or press Space to stop and save GPU power.'
+    : 'KataGo is on and has finished this position. Click or press Space to turn it off.';
+}
+
+// ---------- what to show ----------
+const byOrder = a => a.slice().sort((p, q) => p.order - q.order);
+const forMover = v => toMove(node) === 'B' ? v : -v;
+const ev = n => n.ev && n.ev.rootInfo ? n.ev : null;
+// points a move gives up compared with best play (KataGo's evaluation of the position), from the mover's view
+const costOf = mi => { const e = ev(node); return e && mi ? Math.max(0, forMover(e.rootInfo.scoreLead) - forMover(mi.scoreLead)) : null; };
+// up to 3 items {move, mi (KataGo's numbers for it, or null), share (profile only)}
+function kataList(an, noPass) {
+  return an && an.moveInfos ? byOrder(an.moveInfos).filter(mi => !noPass || mi.move !== 'pass').slice(0, 3).map(mi => ({ move: mi.move, mi, share: null })) : [];
+}
+function humanList(an, onlyBox) {
+  const pol = an && an.humanPolicy; if (!pol) return [];
+  const mis = an.moveInfos || [];
+  return pol.slice(0, size * size).map((p, i) => ({ p, x: i % size, y: Math.floor(i / size) }))
+    .filter(m => onlyBox ? inBox(m.x, m.y) && m.p >= 0.01 : m.p >= 0.05)
+    .sort((a, b) => b.p - a.p).slice(0, 3)
+    .map(m => { const move = xyToGtp([m.x, m.y]); return { move, mi: mis.find(q => q.move === move) || null, share: m.p }; });
+}
+// the 3 blue circles: KataGo's best moves, or the chosen profile's most common moves
+const blue = () => prof() ? humanList(node.hum && node.hum[prof()]) : kataList(node.an);
+const boxAn = () => box && node.box && node.box.key === boxKey() ? node.box.an : null;
+const boxList = () => { const a = boxAn(); return !a ? [] : prof() ? humanList(a, true) : kataList(a, true); };
+// the box's answer: its best move (KataGo: may be "pass" = nothing urgent here)
+const boxBest = () => { const a = boxAn(); return !a ? null : prof() ? boxList()[0] || null : a.moveInfos && a.moveInfos.length ? { move: byOrder(a.moveInfos)[0].move, mi: byOrder(a.moveInfos)[0] } : null; };
+
+// ---------- drawing ----------
+const cv = $('board'), ctx = cv.getContext('2d'), gv = $('graph'), gtx = gv.getContext('2d');
+// #1 = full blue, #2 and #3 = the same blue mixed with white (stays blue on the wooden board, unlike transparency)
+const RANK_MIX = [0, 0.4, 0.65];
+const INK = '#1d1d1d'; // the box and its moves: dark rim, no colour (colours already mean something)
+const tint = (hex, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.substr(i, 2), 16) * (1 - k) + 255 * k).toString(16).padStart(2, '0')).join('');
+const css = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+let dpr = 1;
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  const w = $('wrap').clientWidth;
+  cv.width = cv.height = Math.round(w * dpr); cv.style.height = w + 'px';
+  gv.width = Math.round(w * dpr); gv.height = Math.round(56 * dpr);
+  render();
+}
+const geom = () => { const pad = cv.width / (size + 1); return { pad, step: (cv.width - 2 * pad) / (size - 1) }; };
+const fmtLead = s => (s >= 0 ? 'B+' : 'W+') + Math.abs(s).toFixed(1);
+const signed = s => (s >= 0 ? '+' : '−') + Math.abs(s).toFixed(1);
+const kfmt = v => v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(v);
+const pct = p => Math.round(p * 100) + '%';
+// points the move into node n lost versus the position before it (from the mover's view)
+function loss(n) {
+  const m = moveOf(n), p = n.parent;
+  if (!m || !p || !ev(p) || !ev(n)) return null;
+  const d = ev(n).rootInfo.scoreLead - ev(p).rootInfo.scoreLead;
+  return Math.max(0, m.c === 'B' ? -d : d);
+}
+const lossColor = l => l == null ? null : l < 2 ? css('--ok') : l < 5 ? css('--meh') : css('--bad');
+// ownership: -1..+1 per point, + = Black, row-major from the top-left (checked against KataGo, see docs/RESEARCH.md)
+const ownOf = n => ev(n) && ev(n).ownership && ev(n).ownership.length === size * size ? ev(n).ownership : null;
+
+function drawBoard() {
+  const { pad, step } = geom(), W = cv.width, r = step * 0.48;
+  ctx.fillStyle = css('--board'); ctx.fillRect(0, 0, W, W);
+  ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--grid'); ctx.lineWidth = Math.max(1, dpr * 0.8);
+  ctx.beginPath();
+  for (let i = 0; i < size; i++) { const v = pad + i * step; ctx.moveTo(pad, v); ctx.lineTo(W - pad, v); ctx.moveTo(v, pad); ctx.lineTo(v, W - pad); }
+  ctx.stroke();
+  const hs = size === 19 ? [3, 9, 15] : size === 13 ? [3, 6, 9] : [2, 4, 6];
+  for (const x of hs) for (const y of hs) { ctx.beginPath(); ctx.arc(pad + x * step, pad + y * step, step * 0.09, 0, 7); ctx.fill(); }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.globalAlpha = 0.45; ctx.font = `${Math.round(step * 0.26)}px system-ui`;
+  for (let i = 0; i < size; i++) { ctx.fillText(COLS[i], pad + i * step, pad * 0.3); ctx.fillText(size - i, pad * 0.3, pad + i * step); }
+  ctx.globalAlpha = 1;
+
+  const X = p => pad + p[0] * step, Y = p => pad + p[1] * step;
+  const stone = (p, c, a = 1) => {
+    ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(X(p), Y(p), r, 0, 7);
+    ctx.fillStyle = c === 'B' ? '#151515' : '#f4f4f2'; ctx.fill();
+    ctx.lineWidth = dpr * 0.8; ctx.strokeStyle = '#000'; ctx.stroke(); ctx.globalAlpha = 1;
+  };
+  const bx = (drag && drag.box) || box;
+  if (bx) {
+    const h = step / 2, x0 = X([bx.x0]) - h, y0 = Y([0, bx.y0]) - h;
+    ctx.save(); ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.lineWidth = 1.5 * dpr; ctx.strokeStyle = INK; ctx.globalAlpha = 0.75;
+    ctx.strokeRect(x0, y0, (bx.x1 - bx.x0 + 1) * step, (bx.y1 - bx.y0 + 1) * step); ctx.restore();
+  }
+  const bd = boardAt(node), own = ownOf(node);
+  bd.forEach((row, y) => row.forEach((c, x) => c && stone([x, y], c, hoverPV ? 0.55 : 1)));
+  if (showTerr && own && !hoverPV) bd.forEach((row, y) => row.forEach((c, x) => {
+    // square in the likely owner's colour; bigger = surer. On a stone only if the other side owns it (= dead stone).
+    const v = own[y * size + x], owner = v > 0 ? 'B' : 'W', a = Math.abs(v), p = [x, y];
+    if (a < 0.15 || (c && (c === owner || a < 0.4))) return;
+    const h = step * (c ? 0.2 : 0.08 + 0.22 * a);
+    ctx.globalAlpha = c ? 0.9 : 0.35 + 0.5 * a; ctx.fillStyle = owner === 'B' ? '#151515' : '#f4f4f2';
+    ctx.fillRect(X(p) - h, Y(p) - h, 2 * h, 2 * h);
+    if (c) { ctx.lineWidth = dpr * 0.6; ctx.strokeStyle = owner === 'B' ? '#f4f4f2' : '#151515'; ctx.strokeRect(X(p) - h, Y(p) - h, 2 * h, 2 * h); }
+    ctx.globalAlpha = 1;
+  }));
+
+  if (hoverPV) {
+    let c = toMove(node);
+    hoverPV.slice(0, 15).forEach((g, i) => {
+      const p = gtpToXY(g);
+      if (p) { stone(p, c); ctx.fillStyle = c === 'B' ? '#fff' : '#000'; ctx.font = `600 ${Math.round(step * 0.4)}px system-ui`; ctx.fillText(i + 1, X(p), Y(p)); }
+      c = other(c);
+    });
+    return;
+  }
+  const m = moveOf(node);
+  if (m && m.p) {
+    ctx.lineWidth = dpr * 2.5; ctx.strokeStyle = lossColor(loss(node)) || (m.c === 'B' ? '#fff' : '#000');
+    ctx.beginPath(); ctx.arc(X(m.p), Y(m.p), r * 0.45, 0, 7); ctx.stroke();
+  }
+  const b3 = blue();
+  b3.forEach((it, i) => { // blue circles: number = KataGo's score after the move; small line = visits, or the profile's share
+    const p = gtpToXY(it.move); if (!p) return;
+    ctx.beginPath(); ctx.arc(X(p), Y(p), r, 0, 7); ctx.fillStyle = tint(css('--hint'), RANK_MIX[i]); ctx.fill();
+    ctx.fillStyle = i < 2 ? '#fff' : '#123a75'; ctx.font = `600 ${Math.round(step * 0.3)}px system-ui`;
+    ctx.fillText(it.mi ? signed(forMover(it.mi.scoreLead)) : '…', X(p), Y(p) - step * 0.08);
+    ctx.globalAlpha = 0.8; ctx.font = `${Math.round(step * 0.2)}px system-ui`;
+    ctx.fillText(it.share != null ? pct(it.share) : kfmt(it.mi.visits), X(p), Y(p) + step * 0.2); ctx.globalAlpha = 1;
+  });
+  const onBlue = new Set(b3.map(it => it.move));
+  boxList().forEach((it, i) => { // best moves inside the box: light disk, dark rim (thick = #1)
+    const p = gtpToXY(it.move); if (!p) return;
+    ctx.lineWidth = (i ? 1.5 : 3) * dpr; ctx.strokeStyle = INK;
+    if (onBlue.has(it.move)) { ctx.beginPath(); ctx.arc(X(p), Y(p), r * 1.02, 0, 7); ctx.stroke(); return; } // also blue: rim only
+    ctx.beginPath(); ctx.arc(X(p), Y(p), r * 0.92, 0, 7); ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fill(); ctx.stroke();
+    ctx.fillStyle = INK;
+    if (boxMode === 'line') { // forced line: no score, just the rank
+      ctx.font = `600 ${Math.round(step * 0.36)}px system-ui`; ctx.fillText(i + 1, X(p), Y(p)); return;
+    }
+    ctx.font = `600 ${Math.round(step * 0.3)}px system-ui`;
+    ctx.fillText(it.mi ? signed(forMover(it.mi.scoreLead)) : '…', X(p), Y(p) - step * 0.08);
+    ctx.globalAlpha = 0.7; ctx.font = `${Math.round(step * 0.2)}px system-ui`;
+    ctx.fillText(it.share != null ? pct(it.share) : kfmt(it.mi.visits), X(p), Y(p) + step * 0.2); ctx.globalAlpha = 1;
+  });
+  if (node.children.length > 1) node.children.forEach((ch, i) => { // variations: small letter badges
+    const cm = moveOf(ch); if (!cm || !cm.p) return;
+    // on the intersection; moved to the corner only when a suggestion circle is on the same point
+    const g = xyToGtp(cm.p), onHint = onBlue.has(g) || boxList().some(it => it.move === g), off = onHint ? r * 0.65 : 0;
+    const bx = X(cm.p) + off, by = Y(cm.p) - off;
+    ctx.beginPath(); ctx.arc(bx, by, r * 0.42, 0, 7); ctx.fillStyle = css('--bg'); ctx.fill();
+    ctx.lineWidth = dpr; ctx.strokeStyle = css('--muted'); ctx.stroke();
+    ctx.fillStyle = css('--fg'); ctx.font = `600 ${Math.round(step * 0.26)}px system-ui`; ctx.fillText(String.fromCharCode(97 + i), bx, by);
+  });
+}
+
+function drawGraph() {
+  const W = gv.width, H = gv.height, line = lineOf(node), n = Math.max(line.length - 1, 1);
+  gtx.fillStyle = css('--graphBg'); gtx.fillRect(0, 0, W, H);
+  const x = i => i / n * (W - 2 * dpr) + dpr, y = wr => H - wr * H;
+  // score lead (Black's view) as a grey shaded area around the middle.
+  // Scale S = biggest |lead| on the shown line, rounded up to 5 (at least 5), so it rescales as the game is analysed.
+  const mid = H / 2, leads = line.map(nd => ev(nd) ? ev(nd).rootInfo.scoreLead : null);
+  const S = Math.max(5, Math.ceil(Math.max(...leads.map(v => Math.abs(v || 0))) / 5) * 5);
+  const ys = v => mid - v / S * (mid - 2 * dpr);
+  gtx.fillStyle = css('--fg'); gtx.globalAlpha = 0.2;
+  let seg = [];
+  const flush = () => {
+    if (seg.length) {
+      gtx.beginPath(); gtx.moveTo(seg[0][0], mid); seg.forEach(([px, py]) => gtx.lineTo(px, py));
+      gtx.lineTo(seg[seg.length - 1][0], mid); gtx.closePath(); gtx.fill();
+    }
+    seg = [];
+  };
+  leads.forEach((v, i) => v == null ? flush() : seg.push([x(i), ys(v)])); flush();
+  gtx.globalAlpha = 1;
+  drawGraph.S = S;
+  gtx.strokeStyle = css('--line'); gtx.lineWidth = dpr; gtx.beginPath(); gtx.moveTo(0, mid); gtx.lineTo(W, mid); gtx.stroke();
+  // Black win-rate curve (gaps where not analysed yet)
+  gtx.strokeStyle = css('--graphB'); gtx.lineWidth = 1.5 * dpr; gtx.beginPath();
+  let pen = false;
+  line.forEach((nd, i) => {
+    if (!ev(nd)) { pen = false; return; }
+    const px = x(i), py = y(ev(nd).rootInfo.winrate);
+    pen ? gtx.lineTo(px, py) : gtx.moveTo(px, py); pen = true;
+  });
+  gtx.stroke();
+  line.forEach((nd, i) => { // mistakes
+    const l = loss(nd); if (l == null || l < 2) return;
+    gtx.fillStyle = lossColor(l); gtx.beginPath(); gtx.arc(x(i), y(ev(nd).rootInfo.winrate), (l < 5 ? 2.5 : 3.5) * dpr, 0, 7); gtx.fill();
+  });
+  gtx.fillStyle = css('--muted'); gtx.font = `${10 * dpr}px system-ui`;
+  gtx.textBaseline = 'top'; gtx.textAlign = 'left'; gtx.fillText('Black ahead', 4 * dpr, 3 * dpr);
+  gtx.textBaseline = 'bottom'; gtx.fillText('White ahead', 4 * dpr, H - 3 * dpr);
+  gtx.textAlign = 'right'; gtx.textBaseline = 'top'; gtx.fillText(`line = Black win % · shade = score (±${S})`, W - 4 * dpr, 3 * dpr);
+  const ci = line.indexOf(node); // current position
+  gtx.strokeStyle = css('--muted'); gtx.lineWidth = dpr; gtx.beginPath(); gtx.moveTo(x(ci), 0); gtx.lineTo(x(ci), H); gtx.stroke();
+}
+
+function info(msg) {
+  const el = $('info');
+  if (msg) { el.innerHTML = '<span class="m"></span>'; el.firstChild.textContent = msg; return; }
+  const t = turnOf(node), e = ev(node), a = e && e.rootInfo, m = moveOf(node), l = loss(node);
+  const who = toMove(node) === 'B' ? 'Black' : 'White';
+  const tip = (text, title) => `<span title="${title}">${text}</span>`, parts = [];
+  if (a) {
+    const lead = a.scoreLead >= 0 ? 'Black' : 'White', wr = Math.round(a.winrate * 100);
+    parts.push(tip(fmtLead(a.scoreLead), `Score: ${lead} is ahead by ${Math.abs(a.scoreLead).toFixed(1)} points (KataGo's estimate)`));
+    parts.push(tip(`B ${wr}%`, `Black's chance to win: ${wr}% (White ${100 - wr}%), KataGo's estimate`));
+  }
+  if (m) {
+    const where = `${m.c === 'B' ? 'Black' : 'White'} ${m.p ? xyToGtp(m.p) : 'pass'}`, lost = l == null ? '…' : l.toFixed(1);
+    parts.push(tip(`<span class="c" style="background:${lossColor(l) || 'var(--muted)'}"></span>move ${t} ${l == null ? '…' : '−' + lost}`,
+      `Move ${t} (${where}) lost ${l == null ? 'a not-yet-known number of' : lost} points compared with KataGo's best play. ` +
+      `Same colour as the ring on the board: green under 2, yellow 2–5, red 5 or more.`));
+  } else parts.push(tip('start', 'No moves played yet'));
+  if (prof()) {
+    const name = PROFILE_NAMES[prof()];
+    parts.push(tip(`${name} moves`, `The blue circles are the 3 moves ${name} players most often choose here (from KataGo's human-style network), ` +
+      `darkest = most common; the small number is how often. The big number is still KataGo's score after the move. ` +
+      `Change it under "Moves from" in the ⋯ menu.`));
+  }
+  if (box) {
+    const b = boxBest(), tail = ' Drag a new box to ask about another area; Esc clears it.';
+    const owner = prof() ? `the ${PROFILE_NAMES[prof()]} move most often played inside your box` : 'best move inside your box';
+    if (!b) parts.push(tip('▢ …', 'KataGo is looking at your box.' + tail));
+    else if (b.move === 'pass') parts.push(tip('▢ nothing here',
+      `Inside your box, no move is worth more than passing: nothing there is urgent for ${who}. Play elsewhere.` + tail));
+    else if (boxMode === 'line') parts.push(tip(`▢ ${b.move} · local line`,
+      `Whole line: the ${owner} for ${who} is ${b.move}, when both sides must keep playing inside the box for 20 moves. ` +
+      'Hover its circle to see the line read out. No points are shown: they only hold if nobody may play elsewhere.' + tail));
+    else {
+      const c = costOf(b.mi);
+      parts.push(tip(`▢ ${b.move} ${c == null ? '…' : '−' + c.toFixed(1)}`,
+        `First move: the ${owner} for ${who} is ${b.move}. ` +
+        (c == null ? 'KataGo has not scored it yet.' : `It scores ${c.toFixed(1)} points less than KataGo's best play anywhere. ` +
+          'Under about 1 point, playing here is fine; more means something elsewhere is bigger or more urgent.') +
+        ' Hover its circle: where the line leaves the box is where the local sequence ends.' + tail));
+    }
+  }
+  if (a) parts.push(tip(`${kfmt(a.visits)} visits`, `KataGo has looked at ${a.visits.toLocaleString()} positions here. More visits = more reliable numbers. It stops at the visit limit (⋯ menu).`));
+  else if (!pondering) parts.push('KataGo off');
+  el.innerHTML = parts[0] + (parts.length > 1 ? ' <span class="m">· ' + parts.slice(1).join(' · ') + '</span>' : '');
+}
+// one line of game info above the board (players, result, date, komi, handicap, rules, time); full details on hover
+function gameInfo() {
+  const g = k => (root.props[k] || [''])[0].trim(), el = $('game');
+  const player = (n, r) => n ? n + (r ? ' ' + r : '') : '';
+  const pb = player(g('PB'), g('BR')), pw = player(g('PW'), g('WR'));
+  const re = g('RE'), [, rw, rs] = /^([BW])\+(.*)$/i.exec(re) || [];
+  const reText = !re ? '' : /^(0|draw|jigo)$/i.test(re) ? 'Draw'
+    : rw ? `${/b/i.test(rw) ? 'Black' : 'White'} won${/^r/i.test(rs) ? ' by resignation' : /^t/i.test(rs) ? ' on time' : /^f/i.test(rs) ? ' by forfeit' : rs ? ` by ${rs} points` : ''}` : re;
+  const tm = +g('TM'), time = tm ? (tm >= 3600 ? Math.floor(tm / 3600) + 'h' : '') + (tm % 3600 ? Math.round(tm % 3600 / 60) + 'm' : '') : '';
+  const timeText = [time, g('OT')].filter(Boolean).join(' + ');
+  const short = [
+    pb || pw ? `● ${pb || '?'} vs ○ ${pw || '?'}` : '',
+    re, g('DT'),
+    g('KM') && `komi ${g('KM')}`,
+    +g('HA') > 1 ? `handicap ${g('HA')}` : '',
+    g('RU'), timeText,
+  ].filter(Boolean);
+  const long = [
+    ['Event', [g('EV'), g('RO')].filter(Boolean).join(', round ')], ['Game', g('GN')],
+    ['Black', pb], ['White', pw], ['Result', reText], ['Date', g('DT')], ['Place', g('PC')],
+    ['Komi', g('KM')], ['Handicap', +g('HA') > 1 ? g('HA') : ''], ['Rules', g('RU')], ['Time', timeText],
+    ['Source', g('SO') || g('US')],
+  ].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
+  el.textContent = short.join(' · ');
+  el.title = long.join('\n');
+}
+function render() {
+  drawBoard(); drawGraph(); dot();
+  if (ready) info();
+  $('comment').textContent = (node.props.C || []).join('\n');
+}
+
+// ---------- interaction ----------
+function go(n) { if (!n || n === node) return; node = n; hoverPV = null; render(); ponder(); }
+function playAt(p) {
+  const c = toMove(node), s = xyToSgf(p);
+  const ex = node.children.find(ch => ch.props[c] && (ch.props[c][0] === s || (!p && !sgfToXY(ch.props[c][0]))));
+  if (ex) return go(ex);
+  const b = play(boardAt(node), c, p); if (!b) return;
+  if (p && node.parent && JSON.stringify(b) === JSON.stringify(boardAt(node.parent))) return; // ko
+  go(newNode(node, { [c]: [s] }));
+}
+function boardPoint(e) {
+  const rc = cv.getBoundingClientRect(), k = cv.width / rc.width, { pad, step } = geom();
+  const x = Math.round(((e.clientX - rc.left) * k - pad) / step), y = Math.round(((e.clientY - rc.top) * k - pad) / step);
+  return x >= 0 && y >= 0 && x < size && y < size ? [x, y] : null;
+}
+function setBox(b) { box = b; render(); if (pondering && ready) boxNow(); }
+const clampPoint = e => { // nearest intersection, even when the pointer is in the margin
+  const rc = cv.getBoundingClientRect(), k = cv.width / rc.width, { pad, step } = geom();
+  const c = v => Math.max(0, Math.min(size - 1, Math.round((v * k - pad) / step)));
+  return [c(e.clientX - rc.left), c(e.clientY - rc.top)];
+};
+const mkBox = (a, b) => ({ x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) });
+cv.onpointerdown = e => {
+  if (e.button !== 0) return;
+  drag = { p0: clampPoint(e), x: e.clientX, y: e.clientY, box: null }; cv.setPointerCapture(e.pointerId);
+};
+cv.onpointermove = e => {
+  if (!drag) return;
+  const rc = cv.getBoundingClientRect(), stepPx = geom().step * rc.width / cv.width;
+  if (!drag.box && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < stepPx * 0.6) return; // still a click
+  drag.box = mkBox(drag.p0, clampPoint(e)); hoverPV = null; drawBoard();
+};
+cv.onpointerup = e => {
+  const d = drag; drag = null; if (!d) return;
+  if (d.box) return setBox(d.box);
+  const p = boardPoint(e); if (p) playAt(p); // a click on a stone does nothing (play() refuses it)
+};
+cv.onpointercancel = () => { drag = null; drawBoard(); };
+cv.onmousemove = e => {
+  if (drag && drag.box) return;
+  const p = boardPoint(e), g = p && xyToGtp(p), b3 = blue(), bl = boxList();
+  const bi = p ? b3.findIndex(it => it.move === g) : -1, li = p && bi < 0 ? bl.findIndex(it => it.move === g) : -1;
+  const it = bi >= 0 ? b3[bi] : li >= 0 ? bl[li] : null, pv = it && it.mi ? it.mi.pv : null;
+  if (pv !== hoverPV) { hoverPV = pv; drawBoard(); }
+  let t = '';
+  const who = toMove(node) === 'B' ? 'Black' : 'White';
+  if (it) {
+    // short, like v8: "#1 for Black: Black −1.0, wins 36%" / "6k #1 (26%): Black −1.1, −0.1 vs best"
+    const c = costOf(it.mi), k = (bi >= 0 ? bi : li) + 1, box_ = li >= 0 ? 'Box ' : '';
+    const head = prof() ? `${box_}${PROFILE_NAMES[prof()]} #${k} (${pct(it.share)})` : `${box_}#${k} for ${who}`;
+    if (!it.mi) t = `${head}: not scored yet`;
+    else if (li >= 0 && boxMode === 'line') t = `${head}: line read inside the box`;
+    else t = `${head}: ${who} ${signed(forMover(it.mi.scoreLead))}, ` + (!prof() && bi >= 0
+      ? `wins ${Math.round((toMove(node) === 'B' ? it.mi.winrate : 1 - it.mi.winrate) * 100)}%`
+      : c == null ? '…' : c < 0.05 ? 'as good as best' : `−${c.toFixed(1)} vs best`);
+  } else if (p && node.children.length > 1) {
+    const k = node.children.findIndex(ch => { const cm = moveOf(ch); return cm && cm.p && cm.p[0] === p[0] && cm.p[1] === p[1]; });
+    if (k >= 0) t = `Variation ${String.fromCharCode(97 + k)}: click to follow it.`;
+  }
+  if (cv.title !== t) cv.title = t;
+};
+cv.onmouseleave = () => { if (hoverPV) { hoverPV = null; drawBoard(); } };
+
+let wheelAcc = 0;
+function onWheel(e) {
+  e.preventDefault(); wheelAcc += e.deltaY;
+  while (Math.abs(wheelAcc) >= 50) { const f = wheelAcc > 0; wheelAcc -= f ? 50 : -50; go(f ? node.children[0] : node.parent); }
+}
+cv.addEventListener('wheel', onWheel, { passive: false });
+gv.addEventListener('wheel', onWheel, { passive: false });
+function graphJump(e) {
+  const rc = gv.getBoundingClientRect(), line = lineOf(node);
+  const i = Math.round((e.clientX - rc.left) / rc.width * (line.length - 1));
+  go(line[Math.max(0, Math.min(line.length - 1, i))]);
+}
+gv.onpointerdown = e => { gv.setPointerCapture(e.pointerId); graphJump(e); gv.onpointermove = graphJump; };
+gv.onpointerup = () => { gv.onpointermove = null; };
+gv.onmousemove = e => {
+  const rc = gv.getBoundingClientRect(), line = lineOf(node);
+  const i = Math.max(0, Math.min(line.length - 1, Math.round((e.clientX - rc.left) / rc.width * (line.length - 1)))), nd = line[i];
+  const a = ev(nd) && ev(nd).rootInfo, l = loss(nd);
+  let t = `Move ${turnOf(nd)}`;
+  if (a) t += `: ${fmtLead(a.scoreLead)}, Black ${Math.round(a.winrate * 100)}% to win` + (l != null ? `, lost ${l.toFixed(1)}` : '');
+  t += `. Click or drag to go there.\nLine = Black's win %. Grey shade = score (top = Black ahead, scale ±${drawGraph.S}). Dots = mistakes.`;
+  if (gv.title !== t) gv.title = t;
+};
+
+function load(r) {
+  stop('ponder'); stop('box'); stop('review');
+  root = r; size = parseInt((root.props.SZ || ['19'])[0]) || 19; node = root;
+  hoverPV = null; box = null; gameInfo(); render(); ponder(); review();
+}
+function closeMenu() { document.querySelector('details').open = false; }
+// a press anywhere outside the open menu closes it, and does nothing else (no stone played, no jump in the graph)
+let eatClick = false;
+document.addEventListener('pointerdown', e => {
+  const d = document.querySelector('details');
+  eatClick = d.open && !d.contains(e.target);
+  if (eatClick) { closeMenu(); e.stopPropagation(); e.preventDefault(); }
+}, true);
+document.addEventListener('click', e => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
+document.querySelectorAll('[data-new]').forEach(b => b.onclick = () => {
+  size = +b.dataset.new; load(newNode(null, { SZ: [String(size)], KM: ['7.5'] })); closeMenu();
+});
+$('open').onclick = () => { $('file').click(); closeMenu(); };
+$('pass').onclick = () => { playAt(null); closeMenu(); };
+$('limit').onchange = () => ponder();
+$('from').value = profile;
+$('from').onchange = e => { profile = e.target.value; store.set('from', profile); render(); ponder(); };
+$('boxmode').value = boxMode;
+$('boxmode').onchange = e => { boxMode = e.target.value; store.set('box', boxMode); render(); if (pondering && ready) boxNow(); };
+function setTerr(on) { showTerr = on; $('terr').checked = on; store.set('terr', on ? '1' : '0'); drawBoard(); }
+$('terr').checked = showTerr;
+$('terr').onchange = e => setTerr(e.target.checked);
+$('dot').onclick = e => { e.currentTarget.blur(); setPondering(!pondering); };
+async function openFile(f) {
+  try { load(parseSGF(await f.text())); } catch (err) { info('could not read ' + f.name + ': ' + err.message); }
+}
+$('file').onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; };
+document.ondragover = e => { e.preventDefault(); document.body.classList.add('drag'); };
+document.ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove('drag'); };
+document.ondrop = e => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) openFile(f); };
+document.onkeydown = e => {
+  if (/^(INPUT|SELECT)$/.test(e.target.tagName)) return;
+  const act = {
+    ArrowLeft: () => go(node.parent), ArrowRight: () => go(node.children[0]),
+    Home: () => go(root), End: () => { const l = lineOf(node); go(l[l.length - 1]); },
+    ' ': () => setPondering(!pondering), p: () => playAt(null), P: () => playAt(null),
+    t: () => setTerr(!showTerr), T: () => setTerr(!showTerr),
+    Escape: () => { if (document.querySelector('details').open) closeMenu(); else if (box) setBox(null); },
+  }[e.key];
+  if (act) { e.preventDefault(); act(); }
+};
+window.onresize = resize;
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+
+// ask KataGo which networks it loaded; the human-style one reports usesHumanSLProfile
+async function checkModels() {
+  const id = newId('models'), r = await send({ id, action: 'query_models' });
+  if (r.error) return;
+  for (let i = 0; i < 50; i++) {
+    const res = await fetchResult(id);
+    if (res.action) { hasHuman = (res.action.models || []).some(m => m.usesHumanSLProfile); break; }
+    if (res.error) break;
+    await new Promise(ok => setTimeout(ok, 100));
+  }
+  const sel = $('from');
+  sel.disabled = !hasHuman;
+  if (!hasHuman) sel.parentElement.title = 'Needs KataGo\'s human-style network (b18c384nbt-humanv0.bin.gz) in engine/models/. See README.md.';
+}
+async function waitReady() {
+  const s = await fetch('/status').then(r => r.json()).catch(() => ({ error: 'server not running — start it with start.bat' }));
+  if (s.error) return info(s.error);
+  if (!s.ready) { info('starting KataGo… (first run tunes the GPU, a few minutes)'); return setTimeout(waitReady, 1000); }
+  await send({ id: newId('stopall'), action: 'terminate_all' }); // a reloaded page: stop the old page's searches
+  await checkModels();
+  ready = true; render(); ponder(); review();
+}
+root = node = newNode(null, { SZ: ['19'], KM: ['7.5'] });
+gameInfo(); resize(); waitReady();
+</script>
+</body>
+</html>
