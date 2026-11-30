@@ -1,0 +1,5 @@
+# Downloaded or created on first run by start.bat
+engine/
+downloads/
+.venv/
+__pycache__/
