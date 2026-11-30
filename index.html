@@ -70,7 +70,7 @@
         <label title="Whose moves the 3 blue circles show. KataGo = its own best moves. The others come from KataGo's human-style network: the 3 moves players of that kind most often choose here. The number in a circle is always KataGo's score after that move, and the score, win %, ring and graph always stay KataGo's.">Moves from
           <select id="from">
             <option value="">KataGo</option>
-            <option value="preaz_9d">Pro before AlphaGo</option>
+            <option value="preaz_9d">Pre-AlphaZero 9d</option>
             <option value="rank_1d">1d</option>
             <option value="rank_6k">6k</option>
             <option value="rank_10k">10k</option>
@@ -185,7 +185,7 @@ function lineOf(n) { const l = pathTo(n); let x = n; while (x.children[0]) l.pus
 
 // ---------- KataGo ----------
 // The page builds KataGo's own analysis-engine JSON. server.py only writes it to KataGo and keeps the replies.
-const PROFILE_NAMES = { '': 'KataGo', preaz_9d: 'pro before AlphaGo', rank_1d: '1d', rank_6k: '6k', rank_10k: '10k' };
+const PROFILE_NAMES = { '': 'KataGo', preaz_9d: 'pre-AlphaZero 9d', rank_1d: '1d', rank_6k: '6k', rank_10k: '10k' };
 const store = {
   get(k, d) { try { const v = localStorage.getItem('kago.' + k); return v == null ? d : v; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('kago.' + k, v); } catch (e) {} },
